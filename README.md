@@ -485,3 +485,331 @@ public class NumbersTest {
 
 ```
 ![](./image/homework14.png)
+
+### 2048game
+```Board java
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
+/** 2048 게임 로직 (UI와 분리). */
+public class Board {
+    public enum Direction { UP, DOWN, LEFT, RIGHT }
+
+    public static final int SIZE = 4;
+    public static final int WIN_TILE = 2048;
+
+    private final int[][] grid = new int[SIZE][SIZE];
+    private final Random random;
+    private int score;
+    private boolean won;
+
+    public Board() {
+        this(new Random());
+    }
+
+    public Board(Random random) {
+        this.random = random;
+        reset();
+    }
+
+    public void reset() {
+        for (int[] row : grid) {
+            java.util.Arrays.fill(row, 0);
+        }
+        score = 0;
+        won = false;
+        addRandomTile();
+        addRandomTile();
+    }
+
+    public int get(int row, int col) {
+        return grid[row][col];
+    }
+
+    public int getScore() {
+        return score;
+    }
+
+    public boolean hasWon() {
+        return won;
+    }
+
+    /** 이동을 수행하고, 보드가 바뀌었으면 새 타일을 추가한 뒤 true를 반환한다. */
+    public boolean move(Direction dir) {
+        boolean moved = false;
+        for (int i = 0; i < SIZE; i++) {
+            int[] line = readLine(i, dir);
+            int[] merged = slideAndMerge(line);
+            if (!java.util.Arrays.equals(line, merged)) {
+                moved = true;
+                writeLine(i, dir, merged);
+            }
+        }
+        if (moved) {
+            addRandomTile();
+        }
+        return moved;
+    }
+
+    public boolean canMove() {
+        for (int r = 0; r < SIZE; r++) {
+            for (int c = 0; c < SIZE; c++) {
+                int v = grid[r][c];
+                if (v == 0) return true;
+                if (c + 1 < SIZE && grid[r][c + 1] == v) return true;
+                if (r + 1 < SIZE && grid[r + 1][c] == v) return true;
+            }
+        }
+        return false;
+    }
+
+    /** 한 줄을 "이동 방향 쪽이 index 0"이 되도록 읽는다. */
+    private int[] readLine(int i, Direction dir) {
+        int[] line = new int[SIZE];
+        for (int j = 0; j < SIZE; j++) {
+            line[j] = switch (dir) {
+                case LEFT -> grid[i][j];
+                case RIGHT -> grid[i][SIZE - 1 - j];
+                case UP -> grid[j][i];
+                case DOWN -> grid[SIZE - 1 - j][i];
+            };
+        }
+        return line;
+    }
+
+    private void writeLine(int i, Direction dir, int[] line) {
+        for (int j = 0; j < SIZE; j++) {
+            switch (dir) {
+                case LEFT -> grid[i][j] = line[j];
+                case RIGHT -> grid[i][SIZE - 1 - j] = line[j];
+                case UP -> grid[j][i] = line[j];
+                case DOWN -> grid[SIZE - 1 - j][i] = line[j];
+            }
+        }
+    }
+
+    /** 0이 아닌 값을 앞으로 모으고, 인접한 같은 값은 한 번씩만 합친다. */
+    private int[] slideAndMerge(int[] line) {
+        int[] result = new int[SIZE];
+        int pos = 0;
+        int pending = 0;
+        for (int v : line) {
+            if (v == 0) continue;
+            if (pending == 0) {
+                pending = v;
+            } else if (pending == v) {
+                int sum = v * 2;
+                result[pos++] = sum;
+                score += sum;
+                if (sum == WIN_TILE) won = true;
+                pending = 0;
+            } else {
+                result[pos++] = pending;
+                pending = v;
+            }
+        }
+        if (pending != 0) result[pos] = pending;
+        return result;
+    }
+
+    private void addRandomTile() {
+        List<int[]> empty = new ArrayList<>();
+        for (int r = 0; r < SIZE; r++) {
+            for (int c = 0; c < SIZE; c++) {
+                if (grid[r][c] == 0) empty.add(new int[]{r, c});
+            }
+        }
+        if (empty.isEmpty()) return;
+        int[] cell = empty.get(random.nextInt(empty.size()));
+        grid[cell[0]][cell[1]] = random.nextInt(10) == 0 ? 4 : 2;
+    }
+
+    /** 테스트용: 보드 상태를 직접 지정한다. */
+    void setGrid(int[][] values) {
+        for (int r = 0; r < SIZE; r++) {
+            System.arraycopy(values[r], 0, grid[r], 0, SIZE);
+        }
+    }
+}
+```
+```Game2048.java
+import javax.swing.*;
+import java.awt.*;
+import java.awt.event.KeyAdapter;
+import java.awt.event.KeyEvent;
+import java.util.prefs.Preferences;
+
+/** 2048 게임 Swing UI. 방향키/WASD로 이동, R로 재시작. */
+public class Game2048 extends JPanel {
+    private static final int TILE = 100;
+    private static final int GAP = 12;
+    private static final int HEADER = 90;
+    private static final int BOARD_PX = Board.SIZE * TILE + (Board.SIZE + 1) * GAP;
+
+    private static final Color BG = new Color(0xFAF8EF);
+    private static final Color BOARD_BG = new Color(0xBBADA0);
+    private static final Color EMPTY = new Color(0xCDC1B4);
+    private static final Color DARK_TEXT = new Color(0x776E65);
+    private static final Color LIGHT_TEXT = new Color(0xF9F6F2);
+
+    private final Board board = new Board();
+    private final Preferences prefs = Preferences.userNodeForPackage(Game2048.class);
+    private int best = prefs.getInt("best", 0);
+    private boolean keepPlaying;
+
+    public Game2048() {
+        setPreferredSize(new Dimension(BOARD_PX + 2 * GAP, BOARD_PX + HEADER + 2 * GAP));
+        setBackground(BG);
+        setFocusable(true);
+        addKeyListener(new KeyAdapter() {
+            @Override
+            public void keyPressed(KeyEvent e) {
+                handleKey(e.getKeyCode());
+            }
+        });
+    }
+
+    private void handleKey(int key) {
+        if (key == KeyEvent.VK_R) {
+            board.reset();
+            keepPlaying = false;
+            repaint();
+            return;
+        }
+        boolean showingWin = board.hasWon() && !keepPlaying;
+        if (showingWin) {
+            if (key == KeyEvent.VK_C) {
+                keepPlaying = true;
+                repaint();
+            }
+            return;
+        }
+        if (!board.canMove()) return;
+
+        Board.Direction dir = switch (key) {
+            case KeyEvent.VK_LEFT, KeyEvent.VK_A -> Board.Direction.LEFT;
+            case KeyEvent.VK_RIGHT, KeyEvent.VK_D -> Board.Direction.RIGHT;
+            case KeyEvent.VK_UP, KeyEvent.VK_W -> Board.Direction.UP;
+            case KeyEvent.VK_DOWN, KeyEvent.VK_S -> Board.Direction.DOWN;
+            default -> null;
+        };
+        if (dir != null && board.move(dir)) {
+            if (board.getScore() > best) {
+                best = board.getScore();
+                prefs.putInt("best", best);
+            }
+            repaint();
+        }
+    }
+
+    @Override
+    protected void paintComponent(Graphics g0) {
+        super.paintComponent(g0);
+        Graphics2D g = (Graphics2D) g0;
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+
+        drawHeader(g);
+
+        int ox = GAP, oy = HEADER + GAP;
+        g.setColor(BOARD_BG);
+        g.fillRoundRect(ox, oy, BOARD_PX, BOARD_PX, 16, 16);
+
+        for (int r = 0; r < Board.SIZE; r++) {
+            for (int c = 0; c < Board.SIZE; c++) {
+                int x = ox + GAP + c * (TILE + GAP);
+                int y = oy + GAP + r * (TILE + GAP);
+                drawTile(g, board.get(r, c), x, y);
+            }
+        }
+
+        if (board.hasWon() && !keepPlaying) {
+            drawOverlay(g, ox, oy, "You Win!", "C: 계속하기   R: 새 게임", new Color(237, 194, 46, 160));
+        } else if (!board.canMove()) {
+            drawOverlay(g, ox, oy, "Game Over", "R: 새 게임", new Color(238, 228, 218, 190));
+        }
+    }
+
+    private void drawHeader(Graphics2D g) {
+        g.setColor(DARK_TEXT);
+        g.setFont(new Font("SansSerif", Font.BOLD, 48));
+        g.drawString("2048", GAP, 60);
+
+        drawScoreBox(g, "SCORE", board.getScore(), BOARD_PX + GAP - 210, 18);
+        drawScoreBox(g, "BEST", best, BOARD_PX + GAP - 100, 18);
+    }
+
+    private void drawScoreBox(Graphics2D g, String label, int value, int x, int y) {
+        int w = 100, h = 56;
+        g.setColor(BOARD_BG);
+        g.fillRoundRect(x, y, w, h, 8, 8);
+        g.setColor(new Color(0xEEE4DA));
+        g.setFont(new Font("SansSerif", Font.BOLD, 13));
+        drawCentered(g, label, x, y + 4, w, 20);
+        g.setColor(Color.WHITE);
+        g.setFont(new Font("SansSerif", Font.BOLD, 22));
+        drawCentered(g, String.valueOf(value), x, y + 22, w, 30);
+    }
+
+    private void drawTile(Graphics2D g, int value, int x, int y) {
+        g.setColor(tileColor(value));
+        g.fillRoundRect(x, y, TILE, TILE, 10, 10);
+        if (value == 0) return;
+
+        g.setColor(value <= 4 ? DARK_TEXT : LIGHT_TEXT);
+        int size = value < 100 ? 48 : value < 1000 ? 40 : value < 10000 ? 32 : 26;
+        g.setFont(new Font("SansSerif", Font.BOLD, size));
+        drawCentered(g, String.valueOf(value), x, y, TILE, TILE);
+    }
+
+    private void drawOverlay(Graphics2D g, int x, int y, String title, String hint, Color color) {
+        g.setColor(color);
+        g.fillRoundRect(x, y, BOARD_PX, BOARD_PX, 16, 16);
+        g.setColor(DARK_TEXT);
+        g.setFont(new Font("SansSerif", Font.BOLD, 52));
+        drawCentered(g, title, x, y + BOARD_PX / 2 - 60, BOARD_PX, 80);
+        g.setFont(new Font("SansSerif", Font.PLAIN, 20));
+        drawCentered(g, hint, x, y + BOARD_PX / 2 + 10, BOARD_PX, 40);
+    }
+
+    private static void drawCentered(Graphics2D g, String text, int x, int y, int w, int h) {
+        FontMetrics fm = g.getFontMetrics();
+        int tx = x + (w - fm.stringWidth(text)) / 2;
+        int ty = y + (h - fm.getHeight()) / 2 + fm.getAscent();
+        g.drawString(text, tx, ty);
+    }
+
+    private static Color tileColor(int value) {
+        return switch (value) {
+            case 0 -> EMPTY;
+            case 2 -> new Color(0xEEE4DA);
+            case 4 -> new Color(0xEDE0C8);
+            case 8 -> new Color(0xF2B179);
+            case 16 -> new Color(0xF59563);
+            case 32 -> new Color(0xF67C5F);
+            case 64 -> new Color(0xF65E3B);
+            case 128 -> new Color(0xEDCF72);
+            case 256 -> new Color(0xEDCC61);
+            case 512 -> new Color(0xEDC850);
+            case 1024 -> new Color(0xEDC53F);
+            case 2048 -> new Color(0xEDC22E);
+            default -> new Color(0x3C3A32);
+        };
+    }
+
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> {
+            JFrame frame = new JFrame("2048");
+            Game2048 game = new Game2048();
+            frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+            frame.setResizable(false);
+            frame.add(game);
+            frame.pack();
+            frame.setLocationRelativeTo(null);
+            frame.setVisible(true);
+            game.requestFocusInWindow();
+        });
+    }
+}
+```
