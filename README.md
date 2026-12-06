@@ -487,165 +487,198 @@ public class NumbersTest {
 ![](./image/homework14.png)
 
 ### 2048game
-```Board java
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Random;
-
-/** 2048 게임 로직 (UI와 분리). */
-public class Board {
-    public enum Direction { UP, DOWN, LEFT, RIGHT }
-
-    public static final int SIZE = 4;
-    public static final int WIN_TILE = 2048;
-
-    private final int[][] grid = new int[SIZE][SIZE];
-    private final Random random;
-    private int score;
-    private boolean won;
-
-    public Board() {
-        this(new Random());
-    }
-
-    public Board(Random random) {
-        this.random = random;
-        reset();
-    }
-
-    public void reset() {
-        for (int[] row : grid) {
-            java.util.Arrays.fill(row, 0);
-        }
-        score = 0;
-        won = false;
-        addRandomTile();
-        addRandomTile();
-    }
-
-    public int get(int row, int col) {
-        return grid[row][col];
-    }
-
-    public int getScore() {
-        return score;
-    }
-
-    public boolean hasWon() {
-        return won;
-    }
-
-    /** 이동을 수행하고, 보드가 바뀌었으면 새 타일을 추가한 뒤 true를 반환한다. */
-    public boolean move(Direction dir) {
-        boolean moved = false;
-        for (int i = 0; i < SIZE; i++) {
-            int[] line = readLine(i, dir);
-            int[] merged = slideAndMerge(line);
-            if (!java.util.Arrays.equals(line, merged)) {
-                moved = true;
-                writeLine(i, dir, merged);
-            }
-        }
-        if (moved) {
-            addRandomTile();
-        }
-        return moved;
-    }
-
-    public boolean canMove() {
-        for (int r = 0; r < SIZE; r++) {
-            for (int c = 0; c < SIZE; c++) {
-                int v = grid[r][c];
-                if (v == 0) return true;
-                if (c + 1 < SIZE && grid[r][c + 1] == v) return true;
-                if (r + 1 < SIZE && grid[r + 1][c] == v) return true;
-            }
-        }
-        return false;
-    }
-
-    /** 한 줄을 "이동 방향 쪽이 index 0"이 되도록 읽는다. */
-    private int[] readLine(int i, Direction dir) {
-        int[] line = new int[SIZE];
-        for (int j = 0; j < SIZE; j++) {
-            line[j] = switch (dir) {
-                case LEFT -> grid[i][j];
-                case RIGHT -> grid[i][SIZE - 1 - j];
-                case UP -> grid[j][i];
-                case DOWN -> grid[SIZE - 1 - j][i];
-            };
-        }
-        return line;
-    }
-
-    private void writeLine(int i, Direction dir, int[] line) {
-        for (int j = 0; j < SIZE; j++) {
-            switch (dir) {
-                case LEFT -> grid[i][j] = line[j];
-                case RIGHT -> grid[i][SIZE - 1 - j] = line[j];
-                case UP -> grid[j][i] = line[j];
-                case DOWN -> grid[SIZE - 1 - j][i] = line[j];
-            }
-        }
-    }
-
-    /** 0이 아닌 값을 앞으로 모으고, 인접한 같은 값은 한 번씩만 합친다. */
-    private int[] slideAndMerge(int[] line) {
-        int[] result = new int[SIZE];
-        int pos = 0;
-        int pending = 0;
-        for (int v : line) {
-            if (v == 0) continue;
-            if (pending == 0) {
-                pending = v;
-            } else if (pending == v) {
-                int sum = v * 2;
-                result[pos++] = sum;
-                score += sum;
-                if (sum == WIN_TILE) won = true;
-                pending = 0;
-            } else {
-                result[pos++] = pending;
-                pending = v;
-            }
-        }
-        if (pending != 0) result[pos] = pending;
-        return result;
-    }
-
-    private void addRandomTile() {
-        List<int[]> empty = new ArrayList<>();
-        for (int r = 0; r < SIZE; r++) {
-            for (int c = 0; c < SIZE; c++) {
-                if (grid[r][c] == 0) empty.add(new int[]{r, c});
-            }
-        }
-        if (empty.isEmpty()) return;
-        int[] cell = empty.get(random.nextInt(empty.size()));
-        grid[cell[0]][cell[1]] = random.nextInt(10) == 0 ? 4 : 2;
-    }
-
-    /** 테스트용: 보드 상태를 직접 지정한다. */
-    void setGrid(int[][] values) {
-        for (int r = 0; r < SIZE; r++) {
-            System.arraycopy(values[r], 0, grid[r], 0, SIZE);
-        }
-    }
-}
-```
-```Game2048.java
-import javax.swing.*;
+```import javax.swing.*;
 import java.awt.*;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
+import java.awt.geom.AffineTransform;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Random;
 import java.util.prefs.Preferences;
 
-/** 2048 게임 Swing UI. 방향키/WASD로 이동, R로 재시작. */
+/**
+ * 2048 게임 (파일 하나로 구성, 애니메이션 포함).
+ * 방향키/WASD: 이동, R: 새 게임, C: 2048 달성 후 계속하기.
+ *
+ * 실행: javac -d out src/Game2048.java && java -cp out Game2048
+ */
 public class Game2048 extends JPanel {
+
+    // ───────────────────────────── 게임 로직 ─────────────────────────────
+
+    /** 타일 하나가 이번 이동에서 어디서 어디로 움직였는지. */
+    record Move(int fromR, int fromC, int toR, int toC, int value) {}
+
+    /** 4x4 보드 상태와 이동 규칙. UI와 독립적이라 따로 테스트할 수 있다. */
+    static class Board {
+        enum Direction { UP, DOWN, LEFT, RIGHT }
+
+        static final int SIZE = 4;
+        static final int WIN_TILE = 2048;
+
+        private final int[][] grid = new int[SIZE][SIZE];
+        private final Random random;
+        private int score;
+        private boolean won;
+
+        // 직전 이동의 결과 (애니메이션용)
+        private final List<Move> lastMoves = new ArrayList<>();
+        private final boolean[][] lastMerged = new boolean[SIZE][SIZE];
+        private int spawnR = -1, spawnC = -1;
+
+        Board() { this(new Random()); }
+
+        Board(Random random) {
+            this.random = random;
+            reset();
+        }
+
+        void reset() {
+            for (int[] row : grid) Arrays.fill(row, 0);
+            score = 0;
+            won = false;
+            lastMoves.clear();
+            clearMerged();
+            addRandomTile();
+            addRandomTile();
+        }
+
+        int get(int r, int c) { return grid[r][c]; }
+        int getScore() { return score; }
+        boolean hasWon() { return won; }
+        List<Move> lastMoves() { return lastMoves; }
+        boolean wasMerged(int r, int c) { return lastMerged[r][c]; }
+        boolean wasSpawned(int r, int c) { return r == spawnR && c == spawnC; }
+
+        /** 이동을 수행하고, 보드가 바뀌었으면 새 타일을 추가한 뒤 true를 반환한다. */
+        boolean move(Direction dir) {
+            List<Move> moves = new ArrayList<>();
+            boolean[][] merged = new boolean[SIZE][SIZE];
+            boolean changed = false;
+
+            for (int i = 0; i < SIZE; i++) {
+                int[] line = new int[SIZE];
+                for (int j = 0; j < SIZE; j++) {
+                    int[] rc = cell(i, j, dir);
+                    line[j] = grid[rc[0]][rc[1]];
+                }
+                int[] result = slideAndMerge(line, i, dir, moves, merged);
+                if (!Arrays.equals(line, result)) {
+                    changed = true;
+                    for (int j = 0; j < SIZE; j++) {
+                        int[] rc = cell(i, j, dir);
+                        grid[rc[0]][rc[1]] = result[j];
+                    }
+                }
+            }
+            if (!changed) return false;
+
+            lastMoves.clear();
+            lastMoves.addAll(moves);
+            for (int r = 0; r < SIZE; r++) lastMerged[r] = merged[r];
+            addRandomTile();
+            return true;
+        }
+
+        boolean canMove() {
+            for (int r = 0; r < SIZE; r++) {
+                for (int c = 0; c < SIZE; c++) {
+                    int v = grid[r][c];
+                    if (v == 0) return true;
+                    if (c + 1 < SIZE && grid[r][c + 1] == v) return true;
+                    if (r + 1 < SIZE && grid[r + 1][c] == v) return true;
+                }
+            }
+            return false;
+        }
+
+        /** 줄 i의 j번째 칸(이동 방향 쪽이 j=0)의 실제 좌표. */
+        private static int[] cell(int i, int j, Direction dir) {
+            return switch (dir) {
+                case LEFT -> new int[]{i, j};
+                case RIGHT -> new int[]{i, SIZE - 1 - j};
+                case UP -> new int[]{j, i};
+                case DOWN -> new int[]{SIZE - 1 - j, i};
+            };
+        }
+
+        /** 0이 아닌 값을 앞으로 모으고, 인접한 같은 값은 한 번씩만 합친다. 각 타일의 이동을 기록한다. */
+        private int[] slideAndMerge(int[] line, int i, Direction dir, List<Move> moves, boolean[][] merged) {
+            int[] result = new int[SIZE];
+            int pos = 0;
+            int pendingVal = 0, pendingSrc = -1;
+
+            for (int j = 0; j < SIZE; j++) {
+                int v = line[j];
+                if (v == 0) continue;
+                if (pendingVal == 0) {
+                    pendingVal = v;
+                    pendingSrc = j;
+                } else if (pendingVal == v) {
+                    int sum = v * 2;
+                    result[pos] = sum;
+                    record(moves, i, dir, pendingSrc, pos, v);
+                    record(moves, i, dir, j, pos, v);
+                    int[] rc = cell(i, pos, dir);
+                    merged[rc[0]][rc[1]] = true;
+                    score += sum;
+                    if (sum == WIN_TILE) won = true;
+                    pos++;
+                    pendingVal = 0;
+                } else {
+                    result[pos] = pendingVal;
+                    record(moves, i, dir, pendingSrc, pos, pendingVal);
+                    pos++;
+                    pendingVal = v;
+                    pendingSrc = j;
+                }
+            }
+            if (pendingVal != 0) {
+                result[pos] = pendingVal;
+                record(moves, i, dir, pendingSrc, pos, pendingVal);
+            }
+            return result;
+        }
+
+        private static void record(List<Move> moves, int i, Direction dir, int from, int to, int value) {
+            int[] a = cell(i, from, dir), b = cell(i, to, dir);
+            moves.add(new Move(a[0], a[1], b[0], b[1], value));
+        }
+
+        private void addRandomTile() {
+            List<int[]> empty = new ArrayList<>();
+            for (int r = 0; r < SIZE; r++)
+                for (int c = 0; c < SIZE; c++)
+                    if (grid[r][c] == 0) empty.add(new int[]{r, c});
+            if (empty.isEmpty()) { spawnR = spawnC = -1; return; }
+            int[] pick = empty.get(random.nextInt(empty.size()));
+            grid[pick[0]][pick[1]] = random.nextInt(10) == 0 ? 4 : 2;
+            spawnR = pick[0];
+            spawnC = pick[1];
+        }
+
+        private void clearMerged() {
+            for (boolean[] row : lastMerged) Arrays.fill(row, false);
+        }
+
+        /** 테스트용: 보드 상태를 직접 지정한다. */
+        void setGrid(int[][] values) {
+            for (int r = 0; r < SIZE; r++) System.arraycopy(values[r], 0, grid[r], 0, SIZE);
+        }
+    }
+
+    // ───────────────────────────── 화면 / 애니메이션 ─────────────────────────────
+
     private static final int TILE = 100;
     private static final int GAP = 12;
     private static final int HEADER = 90;
     private static final int BOARD_PX = Board.SIZE * TILE + (Board.SIZE + 1) * GAP;
+
+    private static final long SLIDE_MS = 110;   // 타일 미끄러짐
+    private static final long POP_MS = 140;     // 합쳐진 타일 튀어오름 / 새 타일 등장
+    private static final long SCORE_MS = 600;   // "+점수" 떠오름
 
     private static final Color BG = new Color(0xFAF8EF);
     private static final Color BOARD_BG = new Color(0xBBADA0);
@@ -658,27 +691,29 @@ public class Game2048 extends JPanel {
     private int best = prefs.getInt("best", 0);
     private boolean keepPlaying;
 
+    private long animStart = -1;     // -1이면 애니메이션 없음
+    private int scoreGain;
+    private final Timer timer = new Timer(1000 / 60, e -> tick());
+
     public Game2048() {
         setPreferredSize(new Dimension(BOARD_PX + 2 * GAP, BOARD_PX + HEADER + 2 * GAP));
         setBackground(BG);
         setFocusable(true);
         addKeyListener(new KeyAdapter() {
             @Override
-            public void keyPressed(KeyEvent e) {
-                handleKey(e.getKeyCode());
-            }
+            public void keyPressed(KeyEvent e) { handleKey(e.getKeyCode()); }
         });
+        startAnimation(0); // 첫 두 타일 등장 애니메이션
     }
 
     private void handleKey(int key) {
         if (key == KeyEvent.VK_R) {
             board.reset();
             keepPlaying = false;
-            repaint();
+            startAnimation(0);
             return;
         }
-        boolean showingWin = board.hasWon() && !keepPlaying;
-        if (showingWin) {
+        if (board.hasWon() && !keepPlaying) {
             if (key == KeyEvent.VK_C) {
                 keepPlaying = true;
                 repaint();
@@ -694,13 +729,40 @@ public class Game2048 extends JPanel {
             case KeyEvent.VK_DOWN, KeyEvent.VK_S -> Board.Direction.DOWN;
             default -> null;
         };
-        if (dir != null && board.move(dir)) {
+        if (dir == null) return;
+
+        int before = board.getScore();
+        if (board.move(dir)) {
             if (board.getScore() > best) {
                 best = board.getScore();
                 prefs.putInt("best", best);
             }
-            repaint();
+            startAnimation(board.getScore() - before);
         }
+    }
+
+    /** 새 애니메이션 시작. 진행 중이던 애니메이션은 즉시 대체된다(빠른 입력에도 끊김 없음). */
+    private void startAnimation(int gain) {
+        scoreGain = gain;
+        animStart = System.nanoTime();
+        timer.start();
+        repaint();
+    }
+
+    private long elapsedMs() {
+        return animStart < 0 ? Long.MAX_VALUE : (System.nanoTime() - animStart) / 1_000_000;
+    }
+
+    private void tick() {
+        if (elapsedMs() > SLIDE_MS + SCORE_MS) {
+            animStart = -1;
+            timer.stop();
+        }
+        repaint();
+    }
+
+    private boolean animating() {
+        return elapsedMs() < SLIDE_MS + POP_MS;
     }
 
     @Override
@@ -710,34 +772,74 @@ public class Game2048 extends JPanel {
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
 
-        drawHeader(g);
+        long t = elapsedMs();
+        drawHeader(g, t);
 
         int ox = GAP, oy = HEADER + GAP;
         g.setColor(BOARD_BG);
         g.fillRoundRect(ox, oy, BOARD_PX, BOARD_PX, 16, 16);
+        for (int r = 0; r < Board.SIZE; r++)
+            for (int c = 0; c < Board.SIZE; c++)
+                drawTile(g, 0, tileX(c), tileY(r), 1.0);
 
-        for (int r = 0; r < Board.SIZE; r++) {
-            for (int c = 0; c < Board.SIZE; c++) {
-                int x = ox + GAP + c * (TILE + GAP);
-                int y = oy + GAP + r * (TILE + GAP);
-                drawTile(g, board.get(r, c), x, y);
+        boolean sliding = t < SLIDE_MS && !board.lastMoves().isEmpty();
+        if (sliding) {
+            // 1단계: 이동 전 값의 타일들이 출발점 → 도착점으로 미끄러진다.
+            double p = easeOut(t / (double) SLIDE_MS);
+            for (Move m : board.lastMoves()) {
+                double x = lerp(tileX(m.fromC()), tileX(m.toC()), p);
+                double y = lerp(tileY(m.fromR()), tileY(m.toR()), p);
+                drawTile(g, m.value(), x, y, 1.0);
+            }
+        } else {
+            // 2단계: 최종 보드. 합쳐진 타일은 튀어오르고, 새 타일은 커지며 등장한다.
+            double p = Math.min(1.0, Math.max(0, t - (board.lastMoves().isEmpty() ? 0 : SLIDE_MS)) / (double) POP_MS);
+            for (int r = 0; r < Board.SIZE; r++) {
+                for (int c = 0; c < Board.SIZE; c++) {
+                    int v = board.get(r, c);
+                    if (v == 0) continue;
+                    double scale = 1.0;
+                    if (p < 1.0) {
+                        if (board.lastMoves().isEmpty()) scale = easeOut(p);          // 새 게임: 전부 등장
+                        else if (board.wasSpawned(r, c)) scale = easeOut(p);
+                        else if (board.wasMerged(r, c)) scale = 1.0 + 0.2 * Math.sin(Math.PI * p);
+                    }
+                    if (scale > 0.01) drawTile(g, v, tileX(c), tileY(r), scale);
+                }
             }
         }
 
-        if (board.hasWon() && !keepPlaying) {
-            drawOverlay(g, ox, oy, "You Win!", "C: 계속하기   R: 새 게임", new Color(237, 194, 46, 160));
-        } else if (!board.canMove()) {
-            drawOverlay(g, ox, oy, "Game Over", "R: 새 게임", new Color(238, 228, 218, 190));
+        if (!animating()) {
+            if (board.hasWon() && !keepPlaying) {
+                drawOverlay(g, ox, oy, "You Win!", "C: 계속하기   R: 새 게임", new Color(237, 194, 46, 160));
+            } else if (!board.canMove()) {
+                drawOverlay(g, ox, oy, "Game Over", "R: 새 게임", new Color(238, 228, 218, 190));
+            }
         }
     }
 
-    private void drawHeader(Graphics2D g) {
+    private static int tileX(int c) { return GAP + GAP + c * (TILE + GAP); }
+    private static int tileY(int r) { return HEADER + GAP + GAP + r * (TILE + GAP); }
+    private static double lerp(double a, double b, double p) { return a + (b - a) * p; }
+    private static double easeOut(double p) { return 1 - Math.pow(1 - p, 3); }
+
+    private void drawHeader(Graphics2D g, long t) {
         g.setColor(DARK_TEXT);
         g.setFont(new Font("SansSerif", Font.BOLD, 48));
         g.drawString("2048", GAP, 60);
 
-        drawScoreBox(g, "SCORE", board.getScore(), BOARD_PX + GAP - 210, 18);
+        int scoreX = BOARD_PX + GAP - 210;
+        drawScoreBox(g, "SCORE", board.getScore(), scoreX, 18);
         drawScoreBox(g, "BEST", best, BOARD_PX + GAP - 100, 18);
+
+        // "+N" 이 점수 상자에서 위로 떠오르며 사라진다.
+        if (scoreGain > 0 && t < SLIDE_MS + SCORE_MS) {
+            double p = t / (double) (SLIDE_MS + SCORE_MS);
+            int alpha = (int) (255 * (1 - p));
+            g.setColor(new Color(119, 110, 101, Math.max(0, alpha)));
+            g.setFont(new Font("SansSerif", Font.BOLD, 20));
+            drawCentered(g, "+" + scoreGain, scoreX, (int) (40 - 35 * p), 100, 30);
+        }
     }
 
     private void drawScoreBox(Graphics2D g, String label, int value, int x, int y) {
@@ -752,15 +854,22 @@ public class Game2048 extends JPanel {
         drawCentered(g, String.valueOf(value), x, y + 22, w, 30);
     }
 
-    private void drawTile(Graphics2D g, int value, int x, int y) {
-        g.setColor(tileColor(value));
-        g.fillRoundRect(x, y, TILE, TILE, 10, 10);
-        if (value == 0) return;
+    /** (x, y)를 왼쪽 위로 하는 칸에 타일을 그린다. scale은 칸 중심 기준 확대/축소. */
+    private void drawTile(Graphics2D g, int value, double x, double y, double scale) {
+        AffineTransform saved = g.getTransform();
+        g.translate(x + TILE / 2.0, y + TILE / 2.0);
+        g.scale(scale, scale);
+        g.translate(-TILE / 2.0, -TILE / 2.0);
 
-        g.setColor(value <= 4 ? DARK_TEXT : LIGHT_TEXT);
-        int size = value < 100 ? 48 : value < 1000 ? 40 : value < 10000 ? 32 : 26;
-        g.setFont(new Font("SansSerif", Font.BOLD, size));
-        drawCentered(g, String.valueOf(value), x, y, TILE, TILE);
+        g.setColor(tileColor(value));
+        g.fillRoundRect(0, 0, TILE, TILE, 10, 10);
+        if (value != 0) {
+            g.setColor(value <= 4 ? DARK_TEXT : LIGHT_TEXT);
+            int size = value < 100 ? 48 : value < 1000 ? 40 : value < 10000 ? 32 : 26;
+            g.setFont(new Font("SansSerif", Font.BOLD, size));
+            drawCentered(g, String.valueOf(value), 0, 0, TILE, TILE);
+        }
+        g.setTransform(saved);
     }
 
     private void drawOverlay(Graphics2D g, int x, int y, String title, String hint, Color color) {
@@ -812,4 +921,6 @@ public class Game2048 extends JPanel {
         });
     }
 }
+
 ```
+![](./image/2048game.png)
